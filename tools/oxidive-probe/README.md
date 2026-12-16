@@ -24,6 +24,18 @@ B=target/release/oxidive-probe
 | `$B model --models a,b` | A real model: screenshot in, streamed tool calls out. Headers, first delta, first action ready, whole reply; cold and warm connection | `AI_GATEWAY_API_KEY` (Vercel AI Gateway; `--base` and `--key-env` point it elsewhere) |
 | `$B ax` | macOS only: walk the frontmost app's Accessibility tree, and read just the focused element | Accessibility permission |
 
+## Local pointing model
+
+`scripts/holo_bench.py` times Holo 3.1 0.8B on MLX (Apple Silicon): where to
+click for one target, on the full screenshot, a half-size copy and a crop.
+
+```
+pip install -U mlx-vlm
+python3 scripts/holo_bench.py --target "the Apple menu"
+```
+
+It was written on Linux and has not been run.
+
 ## The loop test
 
 Open `assets/target.html` in a browser, full screen, and reload it before each
