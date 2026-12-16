@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use accessibility_sys::{
-    AXIsProcessTrusted, AXUIElementCopyAttributeValue, AXUIElementCreateSystemWide, AXUIElementRef,
+    AXIsProcessTrusted, AXUIElementCopyAttributeValue, AXUIElementCopyElementAtPosition, AXUIElementCreateApplication, AXUIElementCreateSystemWide, AXUIElementRef,
     AXUIElementSetMessagingTimeout, kAXErrorSuccess,
 };
 use anyhow::{Context, Result, anyhow, bail};
@@ -99,7 +99,12 @@ pub fn ax_bench(runs: usize, limit: usize) -> Result<()> {
         }
         let sys = AXUIElementCreateSystemWide();
         AXUIElementSetMessagingTimeout(sys, 2.0);
-        let app = copy_attr(sys, "AXFocusedApplication").context("no focused application")?;
+        // The system-wide AXFocusedApplication read can fail (seen on macOS 15
+        // with Chrome in front), so fall back to the frontmost pid.
+        let app = match copy_attr(sys, "AXFocusedApplication") {
+            Some(app) => app,
+            None => CFType::wrap_under_create_rule(AXUIElementCreateApplication(front_pid()?) as CFTypeRef),
+        };
         let app_el = app.as_CFTypeRef() as AXUIElementRef;
         let title = copy_attr(app_el, "AXTitle")
             .filter(|t| t.instance_of::<CFString>())
@@ -115,20 +120,58 @@ pub fn ax_bench(runs: usize, limit: usize) -> Result<()> {
             println!("  full tree: {} nodes ({} with role), depth {}, {:.1} ms, {:.3} ms/node", w.nodes, w.with_role, w.max_depth, ms, ms / w.nodes.max(1) as f64);
             times.push(ms);
         }
-        // The cheap read the click-check needs: just the focused element.
+        // The cheap reads a click-check needs. Report what came back, since a
+        // read that finds nothing is fast for the wrong reason.
+        let text = |el: AXUIElementRef, name: &str| {
+            copy_attr(el, name)
+                .filter(|t| t.instance_of::<CFString>())
+                .map(|t| CFString::wrap_under_get_rule(t.as_CFTypeRef() as CFStringRef).to_string())
+                .unwrap_or_default()
+        };
         let mut focus = Vec::new();
+        let mut found = String::from("none returned");
         for _ in 0..runs.max(20) {
             let t = Instant::now();
             let el = copy_attr(app_el, "AXFocusedUIElement");
             if let Some(el) = &el {
-                let _ = copy_attr(el.as_CFTypeRef() as AXUIElementRef, "AXRole");
-                let _ = copy_attr(el.as_CFTypeRef() as AXUIElementRef, "AXTitle");
+                let e = el.as_CFTypeRef() as AXUIElementRef;
+                found = format!("{} {:?}", text(e, "AXRole"), text(e, "AXTitle"));
             }
             focus.push(t.elapsed().as_secs_f64() * 1e3);
         }
+        println!("focused element: {found}");
+        // What is under a point: the check to make just before a click.
+        let mut hit = Vec::new();
+        for (x, y) in [(40.0f32, 12.0f32), (200.0, 12.0), (400.0, 300.0), (800.0, 500.0)] {
+            let mut what = String::from("nothing");
+            for _ in 0..runs.max(5) {
+                let t = Instant::now();
+                let mut out: AXUIElementRef = std::ptr::null_mut();
+                let err = AXUIElementCopyElementAtPosition(sys, x, y, &mut out);
+                if err == kAXErrorSuccess && !out.is_null() {
+                    let el = CFType::wrap_under_create_rule(out as CFTypeRef);
+                    let e = el.as_CFTypeRef() as AXUIElementRef;
+                    what = format!("{} {:?}", text(e, "AXRole"), text(e, "AXTitle"));
+                }
+                hit.push(t.elapsed().as_secs_f64() * 1e3);
+            }
+            println!("element at ({x}, {y}) points: {what}");
+        }
+        crate::report("ax element under a point, role+title", &mut hit);
         crate::report("ax full tree walk", &mut times);
         crate::report("ax focused element role+title", &mut focus);
         CFRelease(sys as CFTypeRef);
     }
     Ok(())
+}
+
+/// Pid of the frontmost app, from `lsappinfo` (part of macOS).
+fn front_pid() -> Result<i32> {
+    let run = |args: &[&str]| -> Result<String> {
+        let out = std::process::Command::new("lsappinfo").args(args).output()?;
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    let asn = run(&["front"])?;
+    let info = run(&["info", "-only", "pid", &asn])?;
+    info.rsplit('=').next().and_then(|v| v.trim().parse().ok()).context("no frontmost application")
 }
