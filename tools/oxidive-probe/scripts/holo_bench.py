@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Time a local pointing model (Holo 3.1 0.8B on MLX) on this Mac.
 
-Asks the model where to click for one target, on three sizes of the same
-screenshot: the full frame, a half-size frame, and a crop. Reports time to
+Asks the model where to click for one target, on several sizes of the same
+screenshot: the full frame, shrunk copies, and native-resolution crops. Reports time to
 the first token and to the full answer for each, so we know what a local
 "point at it" step costs here and how much a smaller picture buys.
 
@@ -31,19 +31,32 @@ PROMPT = (
 )
 
 
-def variants(path: Path, tmp: Path):
+def variants(path: Path, tmp: Path, widths, crop_w):
+    """The full frame, the frame shrunk to each width, and top-left crops.
+
+    Time is spent reading the picture, so the question is how small it can
+    get before the click goes wrong.
+    """
     from PIL import Image
 
     img = Image.open(path).convert("RGB")
     w, h = img.size
-    out = [("full frame", path, (0, 0, w, h))]
-    half = tmp / "half.png"
-    img.resize((w // 2, h // 2), Image.BILINEAR).save(half)
-    out.append(("half size", half, (0, 0, w, h)))
-    # Top-left quarter: where the menu bar and most toolbars are.
-    crop = tmp / "crop.png"
-    img.crop((0, 0, w // 2, h // 2)).save(crop)
-    out.append(("crop (top-left quarter)", crop, (0, 0, w // 2, h // 2)))
+    out = [(f"full {w}x{h}", path, (0, 0, w, h))]
+    for tw in widths:
+        if tw >= w:
+            continue
+        f = tmp / f"w{tw}.png"
+        img.resize((tw, h * tw // w), Image.BILINEAR).save(f)
+        out.append((f"shrunk to {tw} wide", f, (0, 0, w, h)))
+    # Crops keep native sharpness: the case where we already know roughly
+    # where the target is (near the last click, or inside a changed box).
+    for cw in crop_w:
+        if cw >= w:
+            continue
+        ch = min(h, cw * 5 // 8)
+        f = tmp / f"c{cw}.png"
+        img.crop((0, 0, cw, ch)).save(f)
+        out.append((f"crop {cw}x{ch} top-left", f, (0, 0, cw, ch)))
     return out, (w, h)
 
 
@@ -76,6 +89,9 @@ def main():
     ap.add_argument("--target", default="the Apple menu in the top-left corner")
     ap.add_argument("--prompt", help="override the prompt; {target} is filled in")
     ap.add_argument("--runs", type=int, default=5)
+    ap.add_argument("--widths", default="1512,1024,768,512", help="shrink the full frame to these widths")
+    ap.add_argument("--crops", default="1024,640,384", help="native-resolution crops of these widths")
+    ap.add_argument("--no-full", action="store_true", help="skip the full frame (slow on a Retina screenshot)")
     a = ap.parse_args()
 
     try:
@@ -92,7 +108,10 @@ def main():
         else:
             shot = tmp / "shot.png"
             subprocess.run(["screencapture", "-x", str(shot)], check=True)
-        frames, (w, h) = variants(shot, tmp)
+        ints = lambda v: [int(x) for x in v.split(",") if x]
+        frames, (w, h) = variants(shot, tmp, ints(a.widths), ints(a.crops))
+        if a.no_full:
+            frames = frames[1:]
 
         t = time.perf_counter()
         model, processor = load(a.model)
@@ -100,7 +119,7 @@ def main():
         print(f"model {a.model} loaded in {time.perf_counter() - t:.1f} s; screenshot {w}x{h}; target: {a.target}")
         prompt = apply_chat_template(processor, config, (a.prompt or PROMPT).format(target=a.target), num_images=1)
 
-        print(f"{'picture':<26}{'prompt tok':>11}{'first token':>13}{'full answer':>13}   click (screen px)")
+        print(f"{'picture':<28}{'prompt tok':>11}{'first token':>13}{'full answer':>13}   click (screen px)")
         for name, path, (ox, oy, fw, fh) in frames:
             run_once(model, processor, prompt, path)  # warm-up, not counted
             firsts, totals, text, ptoks = [], [], "", None
@@ -116,7 +135,7 @@ def main():
                 click = f"({ox + p['x'] * fw // 1000}, {oy + p['y'] * fh // 1000})" if p else f"unparsed: {text[:40]!r}"
             except (ValueError, KeyError, TypeError):
                 click = f"unparsed: {text[:40]!r}"
-            print(f"{name:<26}{str(ptoks or '-'):>11}{med(firsts):>13}{med(totals):>13}   {click}")
+            print(f"{name:<28}{str(ptoks or '-'):>11}{med(firsts):>13}{med(totals):>13}   {click}")
     print("\nMedians over", a.runs, "runs after one warm-up. Pass: full answer under 400 ms on some picture size, with the click on the target.")
 
 
