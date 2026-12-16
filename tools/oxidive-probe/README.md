@@ -36,6 +36,19 @@ python3 scripts/holo_bench.py --target "the Apple menu"
 
 It was written on Linux and has not been run.
 
+## Gemini Live as the planner
+
+`scripts/gemini_live_bench.py` opens one Gemini Live session, sends a
+screenshot and a typed request, and times the first tool call.
+
+```
+pip install -U google-genai pillow
+export GEMINI_API_KEY=...
+python3 scripts/gemini_live_bench.py
+```
+
+It was written on Linux against Google's docs and has not been run.
+
 ## The loop test
 
 Open `assets/target.html` in a browser, full screen, and reload it before each
