@@ -1,0 +1,53 @@
+<!doctype html>
+<!-- Oxidive probe target: an "app" with known response times.
+     Click anywhere or press Space. Step i answers after DELAYS[i % n] ms
+     then animates for ANIM ms, then stays still. While it waits, step
+     kind i % 3 decides what you see: 0 a spinner, 1 nothing at all,
+     2 a "pressed" mark at the pointer that appears at once and then
+     sits still (instant feedback, then a silent wait; mouse only,
+     with the keyboard this kind shows nothing).
+     Reload the page before each run so it starts at step 0. -->
+<meta charset="utf-8">
+<title>oxidive probe target</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #101418; color: #e8eef4; font: 28px system-ui, sans-serif; overflow: hidden; cursor: default; user-select: none; }
+  #press { position: absolute; width: 150px; height: 56px; margin: -28px 0 0 -75px; border-radius: 10px; background: #5cc8ff; display: none; }
+  #n { position: absolute; left: 60px; top: 40px; font-size: 96px; font-weight: 700; }
+  #spin { position: absolute; left: 60px; top: 220px; width: 64px; height: 64px; border: 8px solid #2b3945; border-top-color: #5cc8ff; border-radius: 50%; display: none; }
+  #bar { position: absolute; left: 0; top: 360px; height: 220px; width: 0; background: #2f9e6b; }
+  #cards { position: absolute; left: 60px; top: 640px; right: 60px; display: grid; grid-template-columns: repeat(6, 1fr); gap: 16px; }
+  .c { height: 120px; border-radius: 12px; background: #1c2530; padding: 14px; font-size: 20px; }
+</style>
+<div id="n">step 0</div><div id="spin"></div><div id="bar"></div><div id="press"></div><div id="cards"></div>
+<script>
+const DELAYS = [60, 250, 800, 120, 450, 40, 1200, 300, 90, 600];
+const ANIM = 180;
+let step = 0, busy = false;
+const n = document.getElementById('n'), spin = document.getElementById('spin'), bar = document.getElementById('bar'), cards = document.getElementById('cards'), press = document.getElementById('press');
+let px = 900, py = 500;
+for (let i = 0; i < 12; i++) { const d = document.createElement('div'); d.className = 'c'; d.textContent = 'card ' + i; cards.appendChild(d); }
+function go(e) {
+  if (busy) return; busy = true;
+  if (e && e.clientX !== undefined) { px = e.clientX; py = e.clientY; }
+  const i = step, delay = DELAYS[i % DELAYS.length], t0 = performance.now();
+  let raf;
+  if (i % 3 === 2 && e && e.clientX !== undefined) { press.style.left = px + 'px'; press.style.top = py + 'px'; press.style.display = 'block'; }
+  if (i % 3 === 0) { spin.style.display = 'block'; const s = () => { spin.style.transform = `rotate(${(performance.now() - t0) * 0.6}deg)`; raf = requestAnimationFrame(s); }; s(); }
+  setTimeout(() => {
+    cancelAnimationFrame(raf); spin.style.display = 'none'; press.style.display = 'none';
+    const a0 = performance.now();
+    const a = () => {
+      const k = Math.min(1, (performance.now() - a0) / ANIM);
+      bar.style.width = (k * 100) + '%';
+      if (k < 1) return requestAnimationFrame(a);
+      step = i + 1; n.textContent = 'step ' + step; bar.style.width = '0';
+      bar.style.background = `hsl(${step * 47 % 360} 55% 40%)`;
+      cards.children[i % 12].textContent = 'done ' + step;
+      busy = false;
+    };
+    a();
+  }, delay);
+}
+addEventListener('mousedown', go);
+addEventListener('keydown', e => { if (e.code === 'Space') { e.preventDefault(); go(); } });
+</script>

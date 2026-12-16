@@ -1,0 +1,31 @@
+[package]
+name = "oxidive-probe"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Standalone on purpose: not a member of the OxiMux workspace, so it never
+# touches the workspace lock file or the release gates.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+base64 = "0.23"
+fast_image_resize = "6"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+serde_json = "1"
+ureq = { version = "3", features = ["json"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", features = ["xtest"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+xcap = "0.10"
+enigo = "0.6"
+accessibility-sys = "0.2"
+core-foundation = "0.10"
+
+[profile.release]
+opt-level = 3
+debug = false
