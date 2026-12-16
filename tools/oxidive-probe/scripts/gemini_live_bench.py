@@ -10,9 +10,9 @@ same session, so run 1 shows a cold session and the rest a warm one.
     python3 scripts/gemini_live_bench.py
     python3 scripts/gemini_live_bench.py --model gemini-3.8-live --width 768 --runs 6
 
-Written on Linux against Google's docs and not run by the author: the Live
-calls (send_realtime_input, send_tool_response, tool_call) may need small
-fixes against the installed google-genai version.
+Run on an M4 Pro on 2026-12-16 with google-genai 3.10. The Live
+calls (send_realtime_input, send_tool_response, tool_call) may still need
+changes for other google-genai versions.
 """
 import argparse
 import asyncio
@@ -157,7 +157,8 @@ async def main():
         "system_instruction": SYSTEM,
         "tools": tools(),
     }
-    client = genai.Client()
+    # The default API version in google-genai 3.x has no Live endpoint (404); v1beta does.
+    client = genai.Client(http_options={"api_version": "v1beta"})
     t = time.perf_counter()
     async with client.aio.live.connect(model=a.model, config=config) as session:
         print(f"session open in {(time.perf_counter() - t) * 1e3:.0f} ms")

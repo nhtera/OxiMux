@@ -47,7 +47,7 @@ export GEMINI_API_KEY=...
 python3 scripts/gemini_live_bench.py
 ```
 
-It was written on Linux against Google's docs and has not been run.
+Needs AI Studio credits on the key. Run on an M4 Pro with google-genai 3.10.
 
 ## The loop test
 
