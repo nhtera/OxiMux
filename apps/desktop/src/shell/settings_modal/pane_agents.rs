@@ -3,7 +3,8 @@
 //! defaults, and the session-search opt-in. Applies immediately: mutate the
 //! copy, write `commit_message_ai.toml`, watcher re-applies. Desktop-notification prefs live in the Notifications pane.
 
-use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px};
+use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder, px};
+use oximux_agents::cli::supports_worktree_sandbox;
 use oximux_settings::{CommitMessageAiMode, Density, Theme, Typography};
 
 use super::SettingsModal;
@@ -122,7 +123,15 @@ pub(super) fn render(
             "One-click launch applies these. Hand-edit agent_launch.toml for arbitrary flags.",
             theme,
             typography,
-        ));
+        ))
+        .when(supports_worktree_sandbox("claude-code"), |s| {
+            s.child(footnote(
+                "Worktree sandbox: Claude Code runs without asking, but its shell commands can only \
+                 change files inside the worktree and download npm and Cargo packages. It can't push.",
+                theme,
+                typography,
+            ))
+        });
 
     let env_section = div()
         .flex()
