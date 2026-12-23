@@ -2,17 +2,20 @@
 //! for every command and skipping every check.
 //!
 //! The mode is stored as one OxiMux-only token ([`WORKTREE_SANDBOX_FLAG`]) in
-//! the agent's launch args, so it travels through settings, profiles, fresh
-//! launches, restores and resumes exactly like any other flag. No agent CLI
-//! knows the token: the adapter replaces it here, at the one point every
-//! terminal launch passes through, with that CLI's own sandbox options.
+//! Claude Code's launch args, so it travels through settings, profiles, fresh
+//! launches, restores and resumes exactly like any other flag. The CLI does not
+//! know the token: the adapter replaces it here, at the one point every terminal
+//! launch passes through, with Claude's own sandbox options.
 //!
 //! What it covers is the agent's **shell commands**. Claude's file tools, hooks
-//! and MCP servers run outside its sandbox, and both CLIs let a command move
-//! any branch of the shared repository. It guards against accidents, not
-//! against an agent that is trying to get out.
+//! and MCP servers run outside the sandbox, and a command can still move any
+//! branch of the shared repository. It guards against accidents, not against an
+//! agent that is trying to get out.
+//!
+//! Codex has a sandbox too, but its network switch is all or nothing: no package
+//! installs and no local ports, which reads as a broken agent. Not offered yet.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -21,7 +24,6 @@ use serde_json::{Value, json};
 pub const WORKTREE_SANDBOX_FLAG: &str = "--oximux-worktree-sandbox";
 
 const CLAUDE_SKIP_PERMISSIONS: &str = "--dangerously-skip-permissions";
-const CODEX_BYPASS: &str = "--dangerously-bypass-approvals-and-sandbox";
 
 /// Package registries a sandboxed Claude command may reach. Anything else is
 /// refused; the user widens the list with `sandbox.network.allowedDomains` in
@@ -33,11 +35,7 @@ const PACKAGE_HOSTS: [&str; 4] =
 /// Whether `adapter_id` has a sandbox this mode can drive on this platform.
 /// Claude's does not exist on native Windows.
 pub fn supports_worktree_sandbox(adapter_id: &str) -> bool {
-    match adapter_id {
-        "claude-code" => !cfg!(windows),
-        "codex" => true,
-        _ => false,
-    }
+    adapter_id == "claude-code" && !cfg!(windows)
 }
 
 /// Replace the token in Claude's `args` with its sandbox options.
@@ -47,12 +45,13 @@ pub fn supports_worktree_sandbox(adapter_id: &str) -> bool {
 /// cannot be merged into (a file path, say) the launch fails: adding a second
 /// flag would silently cost either the sandbox or the status hooks.
 pub(crate) fn expand_claude(args: &mut Vec<String>) -> Result<()> {
-    if !take_token(args, CLAUDE_SKIP_PERMISSIONS) {
+    if !args.iter().any(|a| a == WORKTREE_SANDBOX_FLAG) {
         return Ok(());
     }
+    args.retain(|a| a != WORKTREE_SANDBOX_FLAG && a != CLAUDE_SKIP_PERMISSIONS);
     let mut writable = package_caches();
     // macOS tools (`mktemp`, `xcrun`) use the per-user temp folder whatever
-    // `TMPDIR` Claude hands them. Codex already leaves it writable.
+    // `TMPDIR` Claude hands them.
     if cfg!(target_os = "macos") {
         writable.extend(std::env::temp_dir().canonicalize());
     }
@@ -84,43 +83,6 @@ pub(crate) fn expand_claude(args: &mut Vec<String>) -> Result<()> {
     Ok(())
 }
 
-/// Replace the token in Codex's `args` with its sandbox options.
-///
-/// Codex keeps `.git` read-only, which in a linked worktree means `git commit`
-/// fails: the index, objects and refs live in the main repository. Exactly
-/// those directories are opened. Opening the whole `.git` does not work (Codex
-/// re-protects it) and would expose the shared config and hooks.
-///
-/// Codex's network switch is all or nothing, so it stays off. That also stops
-/// a command from downloading a package or opening a local port.
-pub(crate) fn expand_codex(args: &mut Vec<String>, worktree: &Path) {
-    if !take_token(args, CODEX_BYPASS) {
-        return;
-    }
-    let mut roots = git_write_dirs(worktree);
-    roots.extend(package_caches());
-    // A JSON array of strings is also a TOML one, which is what `-c` parses.
-    let roots: Vec<_> = roots.iter().map(|p| p.to_string_lossy()).collect();
-    args.extend([
-        "--sandbox".to_string(),
-        "workspace-write".to_string(),
-        "--ask-for-approval".to_string(),
-        "never".to_string(),
-        "-c".to_string(),
-        format!("sandbox_workspace_write.writable_roots={}", json!(roots)),
-    ]);
-}
-
-/// Remove the token, and with it `skip_all`, which would undo the sandbox if
-/// both were configured. `false` when the token is absent and nothing changed.
-fn take_token(args: &mut Vec<String>, skip_all: &str) -> bool {
-    if !args.iter().any(|a| a == WORKTREE_SANDBOX_FLAG) {
-        return false;
-    }
-    args.retain(|a| a != WORKTREE_SANDBOX_FLAG && a != skip_all);
-    true
-}
-
 fn claude_sandbox(writable: &[PathBuf]) -> Value {
     json!({
         "enabled": true,
@@ -137,16 +99,6 @@ fn claude_sandbox(writable: &[PathBuf]) -> Value {
         },
         "filesystem": { "allowWrite": writable },
     })
-}
-
-/// The parts of the shared repository a commit from a linked worktree writes.
-/// Empty for a primary checkout, whose `.git` Codex offers no way to open.
-fn git_write_dirs(worktree: &Path) -> Vec<PathBuf> {
-    let Some((git_dir, common)) = oximux_git::linked_git_dirs(worktree) else {
-        return Vec::new();
-    };
-    let shared = ["objects", "refs", "logs"].map(|d| common.join(d));
-    std::iter::once(git_dir).chain(shared).filter(|p| p.is_dir()).collect()
 }
 
 /// Download caches a dependency install writes. Not `~/.cargo` as a whole:
@@ -180,10 +132,6 @@ mod tests {
         let before = args(&["--settings", "/some/file.json", CLAUDE_SKIP_PERMISSIONS]);
         let mut a = before.clone();
         expand_claude(&mut a).unwrap();
-        assert_eq!(a, before);
-        let before = args(&[CODEX_BYPASS]);
-        let mut a = before.clone();
-        expand_codex(&mut a, Path::new("/nowhere"));
         assert_eq!(a, before);
     }
 
@@ -222,34 +170,5 @@ mod tests {
             let mut a = args(&["--settings", value, WORKTREE_SANDBOX_FLAG]);
             assert!(expand_claude(&mut a).is_err(), "{value} must not launch unprotected");
         }
-    }
-
-    #[test]
-    fn codex_opens_only_what_a_commit_needs() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().canonicalize().unwrap();
-        let common = root.join("main/.git");
-        let git_dir = common.join("worktrees/wt");
-        for d in ["objects", "refs", "logs", "hooks", "worktrees/wt"] {
-            std::fs::create_dir_all(common.join(d)).unwrap();
-        }
-        std::fs::write(git_dir.join("commondir"), "../..\n").unwrap();
-        let wt = root.join("wt");
-        std::fs::create_dir(&wt).unwrap();
-        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", git_dir.display())).unwrap();
-
-        assert_eq!(
-            git_write_dirs(&wt),
-            vec![git_dir, common.join("objects"), common.join("refs"), common.join("logs")]
-        );
-        assert!(git_write_dirs(&root.join("main")).is_empty());
-
-        let mut a = args(&[WORKTREE_SANDBOX_FLAG, CODEX_BYPASS]);
-        expand_codex(&mut a, &wt);
-        assert_eq!(a[..5], args(&["--sandbox", "workspace-write", "--ask-for-approval", "never", "-c"]));
-        let value = a[5].strip_prefix("sandbox_workspace_write.writable_roots=").unwrap();
-        let parsed: toml::Table = toml::from_str(&format!("v={value}")).expect("codex parses TOML");
-        assert!(parsed["v"].as_array().unwrap().len() >= 4);
-        assert_eq!(a.len(), 6, "the bypass flag must be gone");
     }
 }

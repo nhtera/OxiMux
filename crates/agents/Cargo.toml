@@ -9,8 +9,6 @@ rust-version.workspace = true
 
 [dependencies]
 oximux-core = { workspace = true }
-# Where a linked worktree keeps its git data, for the worktree sandbox.
-oximux-git = { workspace = true }
 # Portable fold + wire vocabulary + stream-json decoder, re-exported under the
 # original `crate::thread::*` paths (see src/thread/mod.rs). Split out so the
 # phone's Rust core can reuse the fold without pty/sqlite/ACP deps.
@@ -72,6 +70,7 @@ libc = "0.2"
 # pinned by the same code that pins Claude rather than by a second harness that
 # could drift from it. Dev-only; nothing ships with this on.
 oximux-agent-core = { workspace = true, features = ["test-support"] }
+oximux-git = { workspace = true }
 # The shell spellings the spawn/runtime tests drive their fixture programs
 # through. Same crate the shipping build already depends on; the feature only
 # adds the test helpers.

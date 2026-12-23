@@ -1951,15 +1951,14 @@ mod tests {
 
     #[test]
     fn skip_permissions_and_the_worktree_sandbox_replace_each_other() {
-        for agent in ["claude-code", "codex"] {
-            let yolo = yolo_flag(agent).unwrap();
-            let sandboxed =
-                toggle_permission_mode(&format!("--foo {yolo}"), WORKTREE_SANDBOX_FLAG, agent);
-            assert_eq!(sandboxed, format!("--foo {WORKTREE_SANDBOX_FLAG}"));
-            assert_eq!(toggle_permission_mode(&sandboxed, yolo, agent), format!("--foo {yolo}"));
-            // Turning it off leaves neither: back to the agent's own prompts.
-            assert_eq!(toggle_permission_mode(&sandboxed, WORKTREE_SANDBOX_FLAG, agent), "--foo");
-        }
+        let agent = "claude-code";
+        let yolo = yolo_flag(agent).unwrap();
+        let sandboxed =
+            toggle_permission_mode(&format!("--foo {yolo}"), WORKTREE_SANDBOX_FLAG, agent);
+        assert_eq!(sandboxed, format!("--foo {WORKTREE_SANDBOX_FLAG}"));
+        assert_eq!(toggle_permission_mode(&sandboxed, yolo, agent), format!("--foo {yolo}"));
+        // Turning it off leaves neither: back to the agent's own prompts.
+        assert_eq!(toggle_permission_mode(&sandboxed, WORKTREE_SANDBOX_FLAG, agent), "--foo");
     }
 
     #[test]

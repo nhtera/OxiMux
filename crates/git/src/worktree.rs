@@ -9,25 +9,6 @@ use crate::repository::Repository;
 use oximux_core::WorktreeInfo;
 use std::path::{Path, PathBuf};
 
-/// A linked worktree's own git directory and the shared one it points back to,
-/// or `None` when `dir` is not a linked worktree. Process-free, for the same
-/// reason as [`main_worktree_of`].
-pub fn linked_git_dirs(dir: &Path) -> Option<(PathBuf, PathBuf)> {
-    // A primary worktree's `.git` is a directory, so this read fails and the
-    // question is already answered.
-    let pointer = std::fs::read_to_string(dir.join(".git")).ok()?;
-    let gitdir = pointer.trim().strip_prefix("gitdir:")?.trim();
-    // Absolute in practice; joined so a relative pointer resolves against the
-    // worktree, which is what git means by one.
-    let gitdir = dir.join(gitdir);
-
-    let commondir = std::fs::read_to_string(gitdir.join("commondir")).ok()?;
-    // Canonicalized because `commondir` is written relative (`../..`) and
-    // `Path::parent` would otherwise hand back a path still ending in `..`.
-    let common = gitdir.join(commondir.trim()).canonicalize().ok()?;
-    Some((gitdir.canonicalize().ok()?, common))
-}
-
 /// The working directory of the main repository that owns the linked worktree
 /// at `dir`, or `None` when `dir` is not a linked worktree.
 ///
@@ -47,7 +28,18 @@ pub fn linked_git_dirs(dir: &Path) -> Option<(PathBuf, PathBuf)> {
 /// treats `None` as "not part of that project", so an uncertain answer withholds
 /// a capability rather than granting one.
 pub fn main_worktree_of(dir: &Path) -> Option<PathBuf> {
-    let (_, common) = linked_git_dirs(dir)?;
+    // A primary worktree's `.git` is a directory, so this read fails and the
+    // question is already answered.
+    let pointer = std::fs::read_to_string(dir.join(".git")).ok()?;
+    let gitdir = pointer.trim().strip_prefix("gitdir:")?.trim();
+    // Absolute in practice; joined so a relative pointer resolves against the
+    // worktree, which is what git means by one.
+    let gitdir = dir.join(gitdir);
+
+    let commondir = std::fs::read_to_string(gitdir.join("commondir")).ok()?;
+    // Canonicalized because `commondir` is written relative (`../..`) and
+    // `Path::parent` would otherwise hand back a path still ending in `..`.
+    let common = gitdir.join(commondir.trim()).canonicalize().ok()?;
 
     // `<main>/.git` → `<main>`. A bare repository's shared directory is named
     // for the repo (`foo.git`), and its parent is somebody else's folder, so
