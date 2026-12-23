@@ -12,6 +12,7 @@ use gpui_component::Sizable as _;
 use gpui_component::input::{Input, Textarea};
 use std::collections::BTreeMap;
 
+use oximux_agents::cli::{WORKTREE_SANDBOX_FLAG, supports_worktree_sandbox};
 use oximux_settings::{
     DEFAULT_PROFILE, Density, OpenMode, PerAgentLaunch, Theme, Typography, split_args,
 };
@@ -317,6 +318,24 @@ fn yolo_flag(adapter_id: &str) -> Option<&'static str> {
         // claude-code and any future addition default to claude's spelling.
         _ => Some("--dangerously-skip-permissions"),
     }
+}
+
+/// Label of the chip that runs an agent without prompts but keeps its shell
+/// commands inside the worktree. See `oximux_agents::cli::worktree_sandbox`.
+const SANDBOX_CHIP: &str = "Worktree sandbox";
+
+/// Flip skip-permissions or the worktree sandbox. They are two answers to the
+/// same question, so turning one on turns the other off.
+fn toggle_permission_mode(args: &str, flag: &str, adapter_id: &str) -> String {
+    let mut out = args.to_string();
+    if !has_flag(args, flag) {
+        for other in yolo_flag(adapter_id).into_iter().chain([WORKTREE_SANDBOX_FLAG]) {
+            if other != flag && has_flag(&out, other) {
+                out = toggle_flag(&out, other);
+            }
+        }
+    }
+    toggle_flag(&out, flag)
 }
 
 /// Model presets the per-agent model chip cycles through. The leading empty
@@ -674,8 +693,26 @@ pub(super) fn render_env_card(
             density,
             typography,
             move |this, _w, cx| {
+                let agent = this.env_agent.clone();
                 let e = this.selected_launch_mut();
-                e.args = toggle_flag(&e.args, flag);
+                e.args = toggle_permission_mode(&e.args, flag, &agent);
+                this.persist_agent_launch(cx);
+            },
+            cx,
+        ));
+    }
+    if !acp && supports_worktree_sandbox(&current_agent) {
+        launch_controls = launch_controls.child(toggle_chip(
+            SharedString::from("launch-env-sandbox"),
+            SANDBOX_CHIP,
+            has_flag(sel_args, WORKTREE_SANDBOX_FLAG),
+            theme,
+            density,
+            typography,
+            move |this, _w, cx| {
+                let agent = this.env_agent.clone();
+                let e = this.selected_launch_mut();
+                e.args = toggle_permission_mode(&e.args, WORKTREE_SANDBOX_FLAG, &agent);
                 this.persist_agent_launch(cx);
             },
             cx,
@@ -1377,7 +1414,24 @@ fn agent_row(
             typography,
             move |this, _w, cx| {
                 let e = this.agent_launch.entry_mut(&id);
-                e.args = toggle_flag(&e.args, flag);
+                e.args = toggle_permission_mode(&e.args, flag, &id);
+                this.persist_agent_launch(cx);
+            },
+            cx,
+        )
+    });
+    let sandbox_chip = (tunable && supports_worktree_sandbox(adapter_id)).then(|| {
+        let id = agent.id.to_string();
+        toggle_chip(
+            SharedString::from(format!("launch-sandbox-{adapter_id}")),
+            SANDBOX_CHIP,
+            has_flag(args, WORKTREE_SANDBOX_FLAG),
+            theme,
+            density,
+            typography,
+            move |this, _w, cx| {
+                let e = this.agent_launch.entry_mut(&id);
+                e.args = toggle_permission_mode(&e.args, WORKTREE_SANDBOX_FLAG, &id);
                 this.persist_agent_launch(cx);
             },
             cx,
@@ -1422,6 +1476,7 @@ fn agent_row(
         .gap(px(6.0))
         .flex_none()
         .children(yolo_chip)
+        .children(sandbox_chip)
         .children(model_chip)
         .child(enabled_toggle);
 
@@ -1514,7 +1569,27 @@ fn agent_control(
             typography,
             move |this, _w, cx| {
                 let e = this.agent_launch.entry_mut(&id);
-                e.args = toggle_flag(&e.args, flag);
+                e.args = toggle_permission_mode(&e.args, flag, &id);
+                this.persist_agent_launch(cx);
+            },
+            cx,
+        )
+    });
+    let sandbox_chip = (tunable && supports_worktree_sandbox(adapter_id)).then(|| {
+        let id = agent.id.to_string();
+        value_chip(
+            SharedString::from(format!("launch-sandbox-{adapter_id}")),
+            if has_flag(args, WORKTREE_SANDBOX_FLAG) {
+                "Worktree sandbox: On"
+            } else {
+                "Worktree sandbox: Off"
+            },
+            theme,
+            density,
+            typography,
+            move |this, _w, cx| {
+                let e = this.agent_launch.entry_mut(&id);
+                e.args = toggle_permission_mode(&e.args, WORKTREE_SANDBOX_FLAG, &id);
                 this.persist_agent_launch(cx);
             },
             cx,
@@ -1545,6 +1620,7 @@ fn agent_control(
         .gap(px(6.0))
         .child(enabled_chip)
         .children(yolo_chip)
+        .children(sandbox_chip)
         .children(model_chip)
         .into_any_element()
 }
@@ -1871,6 +1947,19 @@ mod tests {
         assert_eq!(on, "--no-color -v --approval-mode yolo");
         // And OFF still restores a clean string.
         assert_eq!(toggle_flag(&on, flag), "--no-color -v");
+    }
+
+    #[test]
+    fn skip_permissions_and_the_worktree_sandbox_replace_each_other() {
+        for agent in ["claude-code", "codex"] {
+            let yolo = yolo_flag(agent).unwrap();
+            let sandboxed =
+                toggle_permission_mode(&format!("--foo {yolo}"), WORKTREE_SANDBOX_FLAG, agent);
+            assert_eq!(sandboxed, format!("--foo {WORKTREE_SANDBOX_FLAG}"));
+            assert_eq!(toggle_permission_mode(&sandboxed, yolo, agent), format!("--foo {yolo}"));
+            // Turning it off leaves neither: back to the agent's own prompts.
+            assert_eq!(toggle_permission_mode(&sandboxed, WORKTREE_SANDBOX_FLAG, agent), "--foo");
+        }
     }
 
     #[test]

@@ -5,7 +5,8 @@
 //! `--effort` (no CLI analog — adapter ignores per the `runtime.rs`
 //! `AgentSessionConfig::effort` contract). No `--ask-for-approval` and no
 //! `--sandbox` overrides: the user's `~/.codex/config.toml` owns approval
-//! cadence and sandbox policy, matching the "no fabricated env vars / no
+//! cadence and sandbox policy (unless they turned on the worktree sandbox, see
+//! [`crate::cli::worktree_sandbox`]), matching the "no fabricated env vars / no
 //! paternalistic defaults" rule from the v0.9 retro.
 //!
 //! ## Why empty `status_patterns()`
@@ -86,7 +87,9 @@ impl CliAgentAdapter for CodexAdapter {
 
         // User-configured launch flags (e.g. a skip-approvals default)
         // go after the model flag and before the positional prompt.
-        args.extend(cfg.extra_args.iter().cloned());
+        let mut extra = cfg.extra_args.clone();
+        crate::cli::worktree_sandbox::expand_codex(&mut extra, &cfg.worktree_path);
+        args.extend(extra);
 
         if let Some(prompt) = cfg.prompt.as_deref().filter(|s| !s.trim().is_empty()) {
             args.push(prompt.to_string());

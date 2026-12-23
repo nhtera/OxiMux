@@ -125,7 +125,9 @@ impl CliAgentAdapter for ClaudeCodeAdapter {
 
         // User-configured launch flags (e.g. a skip-permissions default)
         // go after model/effort and before the prompt flag.
-        args.extend(cfg.extra_args.iter().cloned());
+        let mut extra = cfg.extra_args.clone();
+        crate::cli::worktree_sandbox::expand_claude(&mut extra)?;
+        args.extend(extra);
 
         // `--prefill <text>` lands the TUI with the prompt pre-typed but NOT
         // submitted — the user reviews and presses Enter. Used to seed a
